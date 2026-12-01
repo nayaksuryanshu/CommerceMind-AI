@@ -105,6 +105,15 @@ Initialize a new database once with `python -m scripts.init_db`, then run `pytho
 
 If the Render service has a `PYTHON_VERSION` environment variable set, remove it or set it to a Python 3.12 patch version because it takes precedence over `.python-version`.
 
+### Frontend static site
+
+- Root directory: `frontend`
+- Build command: `npm ci && npm run build`
+- Publish directory: `dist`
+- Environment variable: `VITE_API_URL=https://<your-backend-service>.onrender.com`
+
+Set `CORS_ORIGINS` on the backend to the frontend's public URL. Vite embeds `VITE_API_URL` at build time, so redeploy the static site after changing it.
+
 ## Security model
 
 Private retrieval is filtered with the authenticated JWT subject; user IDs are never accepted from chat text or tool parameters. Order, payment and spending tools query the user's database records directly. Purchase snapshots are indexed into a shared Qdrant collection with mandatory `user_id` metadata filtering.
