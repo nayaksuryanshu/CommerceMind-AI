@@ -73,7 +73,7 @@ def test_catalog_seed_is_idempotent_and_preserves_existing_commerce_data(monkeyp
     assert PRODUCT_COUNT == 100
     assert first_counts[1] == PRODUCT_COUNT + 1
     assert len(seeded_names) == PRODUCT_COUNT
-    assert len(PRODUCTS_BY_CATEGORY) >= 10
+    assert len(PRODUCTS_BY_CATEGORY) == 10
     assert set(CATEGORY_IMAGES) == set(PRODUCTS_BY_CATEGORY)
     engine.dispose()
 

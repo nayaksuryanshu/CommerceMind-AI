@@ -11,6 +11,7 @@ from app.database import Base, get_db
 from app.main import create_app
 from app.models import Category, Product
 from app.services import chat as chat_service
+from scripts import seed
 
 
 @pytest.fixture
@@ -223,6 +224,52 @@ def test_cart_checkout_order_payment_and_assistant_are_user_scoped(commerce_clie
         f"/api/conversations/{first_conversation['id']}",
         headers=second,
     ).status_code == 404
+
+
+def test_seeded_catalog_product_supports_cart_checkout_and_simulated_payment(
+    commerce_client,
+    monkeypatch,
+):
+    client = commerce_client
+    test_engine = client.app.app.state.test_engine
+    monkeypatch.setattr(seed, "engine", test_engine)
+    seed.run()
+
+    catalog = client.get("/api/products")
+    assert catalog.status_code == 200
+    assert len(catalog.json()) == 102
+
+    products = client.get("/api/products?search=Aster%20X5%205G%20Smartphone")
+    assert products.status_code == 200
+    product = products.json()[0]
+    assert product["name"] == "Aster X5 5G Smartphone"
+    assert product["brand"] == "Aster Mobile"
+
+    token = register(client, "seeded-catalog-customer@example.com")
+    headers = {"Authorization": f"Bearer {token}"}
+    add_to_cart = client.post(
+        "/api/cart",
+        headers=headers,
+        json={"product_id": product["id"], "quantity": 1},
+    )
+    assert add_to_cart.status_code == 200
+    cart = client.get("/api/cart", headers=headers)
+    assert cart.status_code == 200
+    assert cart.json()[0]["product"]["name"] == product["name"]
+
+    checkout = client.post(
+        "/api/checkout",
+        headers={**headers, "Idempotency-Key": "seeded-catalog-checkout-0001"},
+        json={"shipping_address": "10 Example Street, Test City"},
+    )
+    assert checkout.status_code == 200, checkout.text
+    order = checkout.json()
+    assert order["items"][0]["product_name"] == product["name"]
+    payments = client.get("/api/payments", headers=headers)
+    assert payments.status_code == 200
+    assert payments.json()[0]["amount"] == order["total_amount"]
+    assert payments.json()[0]["status"] == "successful"
+    assert payments.json()[0]["method"] == "simulated"
 
 
 def test_checkout_rejects_empty_or_out_of_stock_cart(commerce_client):

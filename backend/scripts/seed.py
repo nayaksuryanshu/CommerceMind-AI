@@ -12,10 +12,7 @@ from app.models import Cart, Category, Order, OrderItem, Payment, Product, User
 from scripts.catalog_data import CATEGORY_IMAGES, PRODUCTS_BY_CATEGORY
 
 
-LEGACY_CATEGORY_NAMES = ("Shoes", "Fashion", "Home", "Sports")
-CATEGORY_NAMES = tuple(
-    dict.fromkeys((*LEGACY_CATEGORY_NAMES, *PRODUCTS_BY_CATEGORY.keys()))
-)
+CATEGORY_NAMES = tuple(PRODUCTS_BY_CATEGORY)
 DEMO_CUSTOMERS = (
     ("Aanya Mehta", "customer1@example.com"),
     ("Rohan Iyer", "customer2@example.com"),

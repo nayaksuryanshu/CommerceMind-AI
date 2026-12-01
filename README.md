@@ -100,8 +100,10 @@ python -m pytest -q
 - Runtime version: `.python-version` pins Python 3.12.
 - Root directory: `backend`
 - Build command: `python -m pip install -r requirements.txt`
-- Start command: `python -m alembic upgrade head && python -m uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1`
+- Start command: `python -m alembic upgrade head && if [ "${SEED_CATALOG_ON_START:-false}" = "true" ]; then python -m scripts.seed; fi && exec python -m uvicorn app.main:app --host 0.0.0.0 --port "$PORT" --workers 1`
 - Health check path: `/health`
+
+Set `SEED_CATALOG_ON_START=true` in the Render backend service environment to enable catalog seeding. The start command runs migrations first, then seeds missing catalog rows from the same `DATABASE_URL`, and only then starts Uvicorn. Leave this flag enabled to heal missing catalog rows on later restarts; the seed is idempotent and will not duplicate or delete existing data. The seed does not call Gemini, Groq, or Qdrant. If the flag is unset or not `true`, catalog seeding is skipped.
 
 Set these Render environment variables:
 
@@ -116,7 +118,7 @@ Set these Render environment variables:
 
 The backend runs `alembic upgrade head` before Uvicorn starts, using the same normalized `DATABASE_URL` as FastAPI. Migrations preserve existing records and are repeatable. The checkout-integrity revision refuses to proceed if historical duplicate payments exist for an order; investigate those rows rather than deleting them. `python -m scripts.init_db` runs the migration and verifies required tables. Keep Render's health check on lightweight `/health`; `/health/ready` checks PostgreSQL and tables.
 
-To seed a deployed database when Render shell access is unavailable, run from the `backend` directory on a trusted machine and use the database's **external** connection URL (do not commit it or paste it into source files):
+To manually seed a deployed database when Render shell access is unavailable, run from the `backend` directory on a trusted machine and use the database's **external** connection URL (do not commit it or paste it into source files):
 
 ```powershell
 $env:DATABASE_URL = "postgresql+psycopg://<user>:<password>@<external-host>:<port>/<database>"
