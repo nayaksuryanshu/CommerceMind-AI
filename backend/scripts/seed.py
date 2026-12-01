@@ -1,101 +1,70 @@
-import random
-from datetime import datetime, timedelta
-from pathlib import Path
-from sqlalchemy.orm import Session
-from app.database import engine, Base
-from app.models import *
-from app.auth import hash_password
+from decimal import Decimal
 
-Base.metadata.create_all(engine)
-random.seed(42)
+from sqlalchemy.orm import Session
+
+from app.database import engine
+from app.models import Category, Product
+
+
+CATEGORY_NAMES = ("Shoes", "Electronics", "Fashion", "Home", "Sports", "Accessories")
+DEMO_PRODUCTS = (
+    ("Runner Pro", "Shoes", "Lightweight running shoes for everyday training.", "2499.00", 24),
+    ("Urban Sneakers", "Shoes", "Versatile sneakers with cushioned soles.", "1899.00", 18),
+    ("Trail Boots", "Shoes", "Durable boots designed for outdoor trails.", "3299.00", 12),
+    ("Wireless Headphones", "Electronics", "Wireless over-ear headphones with clear sound.", "3999.00", 20),
+    ("Smart Watch", "Electronics", "Fitness tracking and notifications on your wrist.", "5499.00", 14),
+    ("Phone Stand", "Electronics", "Adjustable desk stand for smartphones.", "499.00", 30),
+    ("Cotton T-Shirt", "Fashion", "Soft cotton everyday t-shirt.", "799.00", 25),
+    ("Denim Jacket", "Fashion", "Classic denim jacket with a comfortable fit.", "2799.00", 10),
+    ("Linen Shirt", "Fashion", "Breathable linen shirt for warm weather.", "1599.00", 16),
+    ("Coffee Maker", "Home", "Compact coffee maker for home brewing.", "2199.00", 9),
+    ("Table Lamp", "Home", "Minimal table lamp for a reading corner.", "1299.00", 13),
+    ("Yoga Mat", "Sports", "Non-slip mat for yoga and floor exercises.", "999.00", 22),
+    ("Fitness Bottle", "Sports", "Reusable bottle for workouts and daily use.", "399.00", 35),
+    ("Backpack", "Accessories", "Everyday backpack with multiple storage pockets.", "1799.00", 17),
+    ("Laptop Sleeve", "Accessories", "Padded sleeve for carrying a laptop.", "899.00", 19),
+)
 
 
 def run():
     with Session(engine) as db:
-        db.query(Message).delete()
-        db.query(Conversation).delete()
-        db.query(Payment).delete()
-        db.query(OrderItem).delete()
-        db.query(Order).delete()
-        db.query(CartItem).delete()
-        db.query(Cart).delete()
-        db.query(Product).delete()
-        db.query(Category).delete()
-        db.query(User).delete()
+        categories = {category.name: category for category in db.query(Category).all()}
+        created_categories = 0
+        for name in CATEGORY_NAMES:
+            if name not in categories:
+                category = Category(name=name)
+                db.add(category)
+                categories[name] = category
+                created_categories += 1
+        db.flush()
+
+        existing_names = {
+            name for (name,) in db.query(Product.name).all()
+        }
+        created_products = 0
+        for name, category_name, description, price, stock in DEMO_PRODUCTS:
+            if name in existing_names:
+                continue
+            db.add(
+                Product(
+                    category_id=categories[category_name].id,
+                    name=name,
+                    description=description,
+                    price=Decimal(price),
+                    image_url="https://images.unsplash.com/photo-1490481651871-ab68de25d43d",
+                    stock=stock,
+                    is_discontinued=False,
+                )
+            )
+            existing_names.add(name)
+            created_products += 1
+
         db.commit()
 
-        category_names = ["Shoes", "Electronics", "Fashion", "Home", "Sports", "Accessories"]
-        categories = [Category(name=name) for name in category_names]
-        db.add_all(categories)
-        db.flush()
-        names = [
-            "Runner Pro", "Urban Sneakers", "Trail Boots", "Wireless Headphones", "Smart Watch",
-            "Phone Stand", "Laptop Sleeve", "Cotton T-Shirt", "Denim Jacket", "Linen Shirt",
-            "Coffee Maker", "Table Lamp", "Yoga Mat", "Fitness Bottle", "Backpack",
-        ]
-        products = []
-        for i in range(50):
-            category = categories[i % len(categories)]
-            name = names[i % len(names)] + (f" {i // len(names) + 1}" if i >= len(names) else "")
-            products.append(Product(
-                category_id=category.id,
-                name=name,
-                description=f"Premium {category.name.lower()} item designed for comfort, durability and everyday use.",
-                price=round(random.uniform(499, 8999), 2),
-                image_url=f"https://images.unsplash.com/photo-{1500000000 + i * 7919}?auto=format&fit=crop&w=600&q=80",
-                stock=random.randint(0, 80),
-                is_discontinued=i in (7, 19, 31),
-            ))
-        db.add_all(products)
-        db.flush()
-
-        users = []
-        for i in range(5):
-            user = User(name=f"Customer {i + 1}", email=f"customer{i + 1}@example.com",
-                        password_hash=hash_password("password123"),
-                        phone=f"987654321{i}", address=f"{i + 10} Market Road, Mumbai")
-            db.add(user)
-            db.flush()
-            db.add(Cart(user_id=user.id))
-            users.append(user)
-        db.flush()
-
-        statuses = ["delivered", "processing", "cancelled"]
-        payment_statuses = ["successful", "successful", "successful", "pending", "failed"]
-        for user in users:
-            for order_number in range(20):
-                purchase_date = datetime.utcnow() - timedelta(days=random.randint(1, 365))
-                status = random.choice(statuses)
-                order = Order(user_id=user.id, status=status, total_amount=0,
-                              created_at=purchase_date, shipping_address=user.address)
-                db.add(order)
-                db.flush()
-                total = 0
-                for item_number in range(random.randint(1, 3)):
-                    product = random.choice(products)
-                    quantity = random.randint(1, 2)
-                    price = product.price
-                    if random.random() < 0.25:
-                        price = price * 0.85
-                    total += price * quantity
-                    db.add(OrderItem(order_id=order.id, product_id=product.id,
-                                     product_name=product.name, product_description=product.description,
-                                     product_image=product.image_url, quantity=quantity,
-                                     purchase_price=price, variant=random.choice([None, "Black", "Medium", "Size 42"]),
-                                     purchase_date=purchase_date))
-                order.total_amount = round(total, 2)
-                payment_status = random.choice(payment_statuses)
-                db.add(Payment(order_id=order.id, user_id=user.id, amount=order.total_amount,
-                               status=payment_status, method="simulated", created_at=purchase_date))
-            conversation = Conversation(user_id=user.id, title="Shopping assistant")
-            db.add(conversation)
-            db.flush()
-            db.add_all([
-                Message(conversation_id=conversation.id, role="user", content="What did I buy recently?"),
-                Message(conversation_id=conversation.id, role="assistant", content="I can retrieve your recent purchases."),
-            ])
-        db.commit()
-        print("Seeded 5 users, 50 products and 100 orders.")
+    print(
+        f"Seed complete: added {created_categories} categories and "
+        f"{created_products} products; existing records were preserved."
+    )
 
 
 if __name__ == "__main__":

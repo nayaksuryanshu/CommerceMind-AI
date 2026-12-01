@@ -89,7 +89,7 @@ pytest -q
 - Runtime version: `.python-version` pins Python 3.12.
 - Root directory: `backend`
 - Build command: `pip install -r requirements.txt`
-- Start command: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
+- Start command: `alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT`
 - Health check path: `/health`
 
 Set these Render environment variables:
@@ -101,7 +101,7 @@ Set these Render environment variables:
 - `CORS_ORIGINS`: exact comma-separated origins; for this deployment use `https://commercemind-ai-1.onrender.com,http://localhost:5173,http://127.0.0.1:5173` (no trailing slash).
 - Optional: `GEMINI_BASE_URL`, `EMBEDDING_MODEL`, `EMBEDDING_DIMENSIONS`, `QDRANT_COLLECTION_PREFIX`, `GROQ_API_KEY`, and `GROQ_MODEL`.
 
-Initialize or verify the current database schema from the backend service shell with `python -m scripts.init_db`. The command idempotently creates missing tables and verifies all model tables; it does not alter existing columns. This project currently has no versioned Alembic revisions. The liveness endpoint `/health` does not connect to dependencies; use `/health/ready` to check PostgreSQL connectivity and required tables. Then run `python -m scripts.reindex` when product and purchase vectors need to be indexed. Reindexing is repeatable and writes to model/dimension-specific collections; old collections remain available. Do not run the demo `scripts.seed` command against production data. The reindex process submits bounded batches to Gemini and Qdrant rather than loading a local model or retaining the full corpus in memory.
+The backend runs `alembic upgrade head` before Uvicorn starts. The migration uses the same normalized `DATABASE_URL` engine as FastAPI and creates tables, foreign keys, unique constraints and indexes from a versioned initial schema. It does not drop existing tables or data; repeated upgrades are safe. The standalone command `python -m scripts.init_db` runs the same upgrade and verifies all required tables. Check PostgreSQL with `/health/ready`; keep Render's health check on lightweight `/health`. To add optional demo catalog data without deleting or duplicating categories/products, run `python -m scripts.seed` from the backend service shell. Do not use the seed script to populate production unless the demo catalog is wanted. Run `python -m scripts.reindex` when product and purchase vectors need to be indexed. Reindexing is repeatable and writes to model/dimension-specific collections; old collections remain available.
 
 If the Render service has a `PYTHON_VERSION` environment variable set, remove it or set it to a Python 3.12 patch version because it takes precedence over `.python-version`.
 

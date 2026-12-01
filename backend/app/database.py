@@ -12,16 +12,16 @@ def normalize_database_url(database_url: str) -> URL:
 
 
 database_url = normalize_database_url(settings.database_url)
-engine = create_engine(
-    database_url,
-    pool_pre_ping=True,
-    pool_size=2,
-    max_overflow=2,
-    pool_timeout=10,
-    pool_recycle=300,
-    hide_parameters=True,
-    connect_args={"connect_timeout": 5} if database_url.get_backend_name() == "postgresql" else {},
-)
+engine_options = {"pool_pre_ping": True, "hide_parameters": True}
+if database_url.get_backend_name() == "postgresql":
+    engine_options.update(
+        pool_size=2,
+        max_overflow=2,
+        pool_timeout=10,
+        pool_recycle=300,
+        connect_args={"connect_timeout": 5},
+    )
+engine = create_engine(database_url, **engine_options)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
 

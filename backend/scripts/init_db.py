@@ -1,7 +1,10 @@
 import logging
+from pathlib import Path
 
-from app.database import engine, Base, missing_tables
-import app.models
+from alembic import command
+from alembic.config import Config
+
+from app.database import missing_tables
 
 
 logger = logging.getLogger(__name__)
@@ -9,14 +12,15 @@ logger = logging.getLogger(__name__)
 
 def run():
     try:
-        Base.metadata.create_all(bind=engine)
-        missing = missing_tables(engine)
+        config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+        command.upgrade(config, "head")
+        missing = missing_tables()
         if missing:
             raise RuntimeError(f"Database schema is incomplete: {', '.join(missing)}")
     except Exception:
         logger.exception("Database schema initialization failed.")
         raise
-    print(f"Database schema ready: {len(Base.metadata.tables)} tables verified.")
+    print("Database schema is up to date.")
 
 
 if __name__ == "__main__":
