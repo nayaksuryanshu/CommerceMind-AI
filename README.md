@@ -83,6 +83,10 @@ pytest -q
 - Health: `http://localhost:8001/health`
 - Qdrant: `http://localhost:6334/dashboard`
 
+## Render Python runtime
+
+The repository pins Render to Python 3.12 in `.python-version`. This avoids building the pinned `pydantic-core` from source under Render's Python 3.14 default. If the Render service has a `PYTHON_VERSION` environment variable set, remove it or set a supported Python 3.12 patch version because that setting takes precedence over the file.
+
 ## Security model
 
 Private retrieval is filtered with the authenticated JWT subject; user IDs are never accepted from chat text or tool parameters. Order, payment and spending tools query the user's database records directly. Purchase snapshots are indexed into a shared Qdrant collection with mandatory `user_id` metadata filtering.
