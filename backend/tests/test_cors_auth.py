@@ -81,6 +81,21 @@ def test_registration_preflight_is_handled_without_authentication(client):
     assert "content-type" in response.headers["access-control-allow-headers"].lower()
 
 
+def test_checkout_preflight_allows_idempotency_header(client):
+    response = client.options(
+        "/api/checkout",
+        headers={
+            "Origin": FRONTEND_ORIGIN,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "authorization,content-type,idempotency-key",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == FRONTEND_ORIGIN
+    assert "idempotency-key" in response.headers["access-control-allow-headers"].lower()
+
+
 def test_cors_rejects_unconfigured_origin(client):
     response = client.options(
         "/api/auth/register",

@@ -1,8 +1,24 @@
-import React, { useEffect, useState } from "react";
-import { Link, Navigate, Route, Routes, useNavigate } from "react-router-dom";
-import { api } from "./api";
+import React, { useEffect, useRef, useState } from "react";
+import { Link, Navigate, Route, Routes, useNavigate, useParams } from "react-router-dom";
+import { api, token } from "./api";
 
 const rupee = (value) => `₹${Number(value || 0).toFixed(2)}`;
+const CHECKOUT_KEY_STORAGE = "commerce_checkout_idempotency_key";
+
+function getCheckoutKey() {
+  let key = sessionStorage.getItem(CHECKOUT_KEY_STORAGE);
+  if (!key) {
+    key = crypto.randomUUID();
+    sessionStorage.setItem(CHECKOUT_KEY_STORAGE, key);
+  }
+  return key;
+}
+
+function rotateCheckoutKey() {
+  const key = crypto.randomUUID();
+  sessionStorage.setItem(CHECKOUT_KEY_STORAGE, key);
+  return key;
+}
 
 function Layout({ children, user, setUser }) {
   const navigate = useNavigate();
@@ -69,14 +85,32 @@ function Shop() {
   const [categories, setCategories] = useState([]);
   const [category, setCategory] = useState("");
   const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [categoryError, setCategoryError] = useState("");
   useEffect(() => {
-    api("/api/categories").then(setCategories).catch(() => {});
+    api("/api/categories")
+      .then(setCategories)
+      .catch((requestError) => setCategoryError(requestError.message));
   }, []);
   useEffect(() => {
+    let active = true;
     const params = new URLSearchParams();
     if (category) params.set("category", category);
     if (search) params.set("search", search);
-    api(`/api/products?${params}`).then(setProducts).catch(() => {});
+    setLoading(true);
+    setError("");
+    api(`/api/products?${params}`)
+      .then((result) => {
+        if (active) setProducts(result);
+      })
+      .catch((requestError) => {
+        if (active) setError(requestError.message);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
   }, [category, search]);
   async function add(productId) {
     try { await api("/api/cart", { method: "POST", body: JSON.stringify({product_id: productId, quantity: 1}) }); alert("Added to cart"); }
@@ -91,57 +125,145 @@ function Shop() {
         <input className="search" placeholder="Search products" value={search} onChange={e => setSearch(e.target.value)} />
         <select value={category} onChange={e => setCategory(e.target.value)}><option value="">All categories</option>{categories.map(c => <option key={c.id}>{c.name}</option>)}</select>
       </div>
+      {categoryError && <p role="alert">Could not load categories: {categoryError}</p>}
       <div className="product-grid">
         {products.map(product => (
           <article className="product-card" key={product.id}>
             <Link to={`/products/${product.id}`}><img src={product.image_url} alt={product.name} /></Link>
             <div className="product-info"><p className="category">{product.category?.name}</p><h3>{product.name}</h3><strong>{rupee(product.price)}</strong></div>
-            <button onClick={() => add(product.id)}>Add to cart</button>
+            <button disabled={product.stock < 1 || product.is_discontinued} onClick={() => add(product.id)}>
+              {product.stock < 1 ? "Out of stock" : "Add to cart"}
+            </button>
           </article>
         ))}
       </div>
+      {error && <p role="alert">{error}</p>}
+      {loading && <p>Loading products...</p>}
+      {!loading && !error && products.length === 0 && <p>No products match your search.</p>}
     </div>
   );
 }
 
 function ProductDetail() {
   const [product, setProduct] = useState(null);
-  const id = window.location.pathname.split("/").pop();
-  useEffect(() => { api(`/api/products/${id}`).then(setProduct).catch(() => {}); }, [id]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const { id } = useParams();
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError("");
+    setProduct(null);
+    api(`/api/products/${id}`)
+      .then((result) => { if (active) setProduct(result); })
+      .catch((requestError) => { if (active) setError(requestError.message); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [id]);
   async function add() {
-    await api("/api/cart", { method:"POST", body:JSON.stringify({product_id:product.id, quantity:1}) });
-    alert("Added to cart");
+    try {
+      await api("/api/cart", { method:"POST", body:JSON.stringify({product_id:product.id, quantity:1}) });
+      alert("Added to cart");
+    } catch (requestError) {
+      setError(requestError.message);
+    }
   }
-  if (!product) return <div className="page">Loading...</div>;
-  return <div className="page detail"><img src={product.image_url} alt={product.name} /><div><p className="eyebrow">{product.category?.name}</p><h1>{product.name}</h1><p>{product.description}</p><strong className="price">{rupee(product.price)}</strong><button className="primary" onClick={add}>Add to cart</button></div></div>;
+  if (loading) return <div className="page">Loading product...</div>;
+  if (error || !product) return <div className="page" role="alert">{error || "Product not found."}</div>;
+  return <div className="page detail"><img src={product.image_url} alt={product.name} /><div><p className="eyebrow">{product.category?.name}</p><h1>{product.name}</h1><p>{product.description}</p><strong className="price">{rupee(product.price)}</strong><button className="primary" disabled={product.stock < 1 || product.is_discontinued} onClick={add}>{product.stock < 1 ? "Out of stock" : "Add to cart"}</button>{error && <p role="alert">{error}</p>}</div></div>;
 }
 
 function Cart() {
   const [items, setItems] = useState([]);
   const [address, setAddress] = useState("");
-  function load() { api("/api/cart").then(setItems).catch(() => {}); }
-  useEffect(load, []);
-  async function remove(id) { await api(`/api/cart/${id}`, {method:"DELETE"}); load(); }
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [checkoutKey, setCheckoutKey] = useState(getCheckoutKey);
+  async function load() {
+    try {
+      setItems(await api("/api/cart"));
+      setError("");
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+  useEffect(() => { load(); }, []);
+  async function update(item, quantity) {
+    setNotice("");
+    try {
+      await api(`/api/cart/${item.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ quantity }),
+      });
+      await load();
+    } catch (requestError) {
+      setError(requestError.message);
+    }
+  }
+  async function remove(id) {
+    setNotice("");
+    try {
+      await api(`/api/cart/${id}`, {method:"DELETE"});
+      await load();
+    } catch (requestError) {
+      setError(requestError.message);
+    }
+  }
   async function checkout() {
-    if (!address) return alert("Enter a shipping address");
-    await api("/api/checkout", { method:"POST", body:JSON.stringify({shipping_address:address}) });
-    alert("Order placed");
-    load();
+    if (!address.trim()) return setError("Enter a shipping address.");
+    setSubmitting(true);
+    setError("");
+    try {
+      const order = await api("/api/checkout", {
+        method: "POST",
+        headers: { "Idempotency-Key": checkoutKey },
+        body: JSON.stringify({ shipping_address: address, payment_method: "simulated" }),
+      });
+      setCheckoutKey(rotateCheckoutKey());
+      setAddress("");
+      await load();
+      setNotice(`Order #${order.id} placed with simulated payment.`);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setSubmitting(false);
+    }
   }
   const total = items.reduce((sum, item) => sum + Number(item.product.price) * item.quantity, 0);
-  return <div className="page"><h1>Your cart</h1>{items.length === 0 ? <p>Your cart is empty.</p> : <div className="cart-layout"><div>{items.map(item => <article className="cart-row" key={item.id}><img src={item.product.image_url} /><div><h3>{item.product.name}</h3><p>Qty: {item.quantity}</p></div><strong>{rupee(item.product.price * item.quantity)}</strong><button onClick={() => remove(item.id)}>Remove</button></article>)}</div><aside className="summary"><h3>Checkout</h3><textarea placeholder="Shipping address" value={address} onChange={e=>setAddress(e.target.value)} /><p><span>Total</span><strong>{rupee(total)}</strong></p><button className="primary" onClick={checkout}>Place simulated order</button></aside></div>}</div>;
+  if (loading) return <div className="page">Loading cart...</div>;
+  return <div className="page"><h1>Your cart</h1>{error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}{items.length === 0 ? <p>Your cart is empty.</p> : <div className="cart-layout"><div>{items.map(item => <article className="cart-row" key={item.id}><img src={item.product.image_url} alt={item.product.name} /><div><h3>{item.product.name}</h3><div className="quantity-control"><button aria-label={`Decrease ${item.product.name} quantity`} disabled={item.quantity <= 1} onClick={() => update(item, item.quantity - 1)}>−</button><span>Qty: {item.quantity}</span><button aria-label={`Increase ${item.product.name} quantity`} disabled={item.quantity >= item.product.stock} onClick={() => update(item, item.quantity + 1)}>+</button></div></div><strong>{rupee(item.product.price * item.quantity)}</strong><button onClick={() => remove(item.id)}>Remove</button></article>)}</div><aside className="summary"><h3>Checkout</h3><textarea placeholder="Shipping address" value={address} onChange={e=>setAddress(e.target.value)} /><p><span>Total</span><strong>{rupee(total)}</strong></p><button className="primary" disabled={submitting} onClick={checkout}>{submitting ? "Processing..." : "Place simulated order"}</button></aside></div>}</div>;
 }
 
 function Orders() {
   const [orders, setOrders] = useState([]);
-  useEffect(() => { api("/api/orders").then(setOrders).catch(() => {}); }, []);
-  return <div className="page"><h1>Order history</h1><div className="table-list">{orders.map(order => <article className="info-card" key={order.id}><div><p className="eyebrow">ORDER #{order.id}</p><h3>{rupee(order.total_amount)}</h3></div><span className={`status ${order.status}`}>{order.status}</span><p>{new Date(order.created_at).toLocaleDateString()}</p></article>)}</div></div>;
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  useEffect(() => { api("/api/orders").then(setOrders).catch(e => setError(e.message)).finally(() => setLoading(false)); }, []);
+  return <div className="page"><h1>Order history</h1>{error && <p role="alert">{error}</p>}{loading ? <p>Loading orders...</p> : orders.length === 0 ? <p>No orders yet.</p> : <div className="table-list">{orders.map(order => <article className="info-card" key={order.id}><div><p className="eyebrow">ORDER #{order.id}</p><h3><Link to={`/orders/${order.id}`}>{rupee(order.total_amount)}</Link></h3></div><span className={`status ${order.status}`}>{order.status}</span><p>{new Date(order.created_at).toLocaleDateString()}</p></article>)}</div>}</div>;
+}
+
+function OrderDetail() {
+  const { id } = useParams();
+  const [order, setOrder] = useState(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    api(`/api/orders/${id}`).then(setOrder).catch(e => setError(e.message));
+  }, [id]);
+  if (error) return <div className="page" role="alert">{error}</div>;
+  if (!order) return <div className="page">Loading order...</div>;
+  return <div className="page"><h1>Order #{order.id}</h1><p>Status: {order.status}</p><p>Placed {new Date(order.created_at).toLocaleString()}</p><p>Shipping address: {order.shipping_address}</p>{order.items.map(item => <article className="info-card" key={item.id}><div><h3>{item.product_name}</h3><p>Quantity: {item.quantity}</p></div><strong>{rupee(item.purchase_price * item.quantity)}</strong></article>)}<h2>Total {rupee(order.total_amount)}</h2><p>Tracking status is the latest status recorded by this store; carrier tracking is not available.</p></div>;
 }
 
 function Payments() {
   const [payments, setPayments] = useState([]);
-  useEffect(() => { api("/api/payments").then(setPayments).catch(() => {}); }, []);
-  return <div className="page"><h1>Payment history</h1><div className="table-list">{payments.map(payment => <article className="info-card" key={payment.id}><div><p className="eyebrow">ORDER #{payment.order_id}</p><h3>{rupee(payment.amount)}</h3></div><span className={`status ${payment.status}`}>{payment.status}</span><p>{new Date(payment.created_at).toLocaleDateString()}</p></article>)}</div></div>;
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  useEffect(() => { api("/api/payments").then(setPayments).catch(e => setError(e.message)).finally(() => setLoading(false)); }, []);
+  return <div className="page"><h1>Payment history</h1>{error && <p role="alert">{error}</p>}{loading ? <p>Loading payments...</p> : payments.length === 0 ? <p>No payments yet.</p> : <div className="table-list">{payments.map(payment => <article className="info-card" key={payment.id}><div><p className="eyebrow">ORDER #{payment.order_id}</p><h3>{rupee(payment.amount)}</h3></div><span className={`status ${payment.status}`}>{payment.status} · {payment.method}</span><p>{new Date(payment.created_at).toLocaleDateString()}</p></article>)}</div>}</div>;
 }
 
 function Assistant() {
@@ -150,35 +272,100 @@ function Assistant() {
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
-  async function load() { const list = await api("/api/conversations"); setConversations(list); if (!active && list[0]) open(list[0].id); }
-  async function open(id) { setActive(id); const data = await api(`/api/conversations/${id}`); setMessages(data.messages || []); }
-  async function newChat() { const data = await api("/api/conversations", {method:"POST"}); setActive(data.id); setMessages([]); load(); }
+  const [error, setError] = useState("");
+  const openRequest = useRef(0);
+  async function open(id) {
+    const requestId = ++openRequest.current;
+    setActive(id);
+    setMessages([]);
+    setError("");
+    setLoading(false);
+    try {
+      const data = await api(`/api/conversations/${id}`);
+      if (requestId === openRequest.current) setMessages(data.messages || []);
+    } catch (requestError) {
+      if (requestId === openRequest.current) setError(requestError.message);
+    }
+  }
+  async function newChat() {
+    const requestId = ++openRequest.current;
+    try {
+      const data = await api("/api/conversations", {method:"POST"});
+      if (requestId !== openRequest.current) return;
+      setConversations(current => [data, ...current]);
+      setActive(data.id);
+      setMessages([]);
+      setError("");
+      setLoading(false);
+    } catch (requestError) {
+      setError(requestError.message);
+    }
+  }
   async function send(text = input) {
     if (!text.trim() || !active) return;
+    const conversationId = active;
+    const requestId = openRequest.current;
     setMessages(m => [...m, {role:"user", content:text}]); setInput(""); setLoading(true);
-    try { const data = await api(`/api/chat/${active}`, {method:"POST", body:JSON.stringify({message:text})}); setMessages(m => [...m, {role:"assistant", content:data.answer}]); }
-    catch (error) { setMessages(m => [...m, {role:"assistant", content:error.message}]); }
-    setLoading(false);
+    setError("");
+    try {
+      const data = await api(`/api/chat/${conversationId}`, {method:"POST", body:JSON.stringify({message:text})});
+      if (requestId === openRequest.current) setMessages(m => [...m, {role:"assistant", content:data.answer}]);
+    } catch (requestError) {
+      if (requestId === openRequest.current) setMessages(m => [...m, {role:"assistant", content:requestError.message}]);
+    } finally {
+      if (requestId === openRequest.current) setLoading(false);
+    }
   }
-  useEffect(() => { load(); }, []);
-  return <div className="assistant-layout"><aside className="chat-sidebar"><button className="primary" onClick={newChat}>+ New chat</button>{conversations.map(c => <button key={c.id} className={c.id === active ? "chat-link active" : "chat-link"} onClick={()=>open(c.id)}>{c.title}</button>)}</aside><section className="chat-panel"><div className="chat-messages">{messages.length === 0 && <div className="chat-empty"><p className="eyebrow">PERSONAL SHOPPING ASSISTANT</p><h1>How can I help?</h1><div className="suggestions">{["What products did I purchase recently?","How much money have I spent this year?","Where is my latest order?","Which payments failed?"].map(q => <button key={q} onClick={()=>send(q)}>{q}</button>)}</div></div>} {messages.map((m,i)=><div key={i} className={`message ${m.role}`}>{m.content}</div>)}{loading && <div className="message assistant">Thinking...</div>}</div><form className="chat-input" onSubmit={e=>{e.preventDefault(); send();}}><input placeholder="Ask about orders, purchases or payments..." value={input} onChange={e=>setInput(e.target.value)} /><button type="submit">Send</button></form></section></div>;
+  useEffect(() => {
+    let activeRequest = true;
+    async function load() {
+      try {
+        const list = await api("/api/conversations");
+        if (!activeRequest) return;
+        setConversations(list);
+        if (list[0]) {
+          await open(list[0].id);
+        } else {
+          await newChat();
+        }
+      } catch (requestError) {
+        if (activeRequest) setError(requestError.message);
+      }
+    }
+    load();
+    return () => { activeRequest = false; };
+  }, []);
+  return <div className="assistant-layout"><aside className="chat-sidebar"><button className="primary" onClick={newChat}>+ New chat</button>{conversations.map(c => <button key={c.id} className={c.id === active ? "chat-link active" : "chat-link"} onClick={()=>open(c.id)}>{c.title}</button>)}</aside><section className="chat-panel"><div className="chat-messages">{error && <p role="alert">{error}</p>}{messages.length === 0 && <div className="chat-empty"><p className="eyebrow">PERSONAL SHOPPING ASSISTANT</p><h1>How can I help?</h1><div className="suggestions">{["What products did I purchase recently?","How much money have I spent this year?","Where is my latest order?","Which payments failed?"].map(q => <button key={q} onClick={()=>send(q)}>{q}</button>)}</div></div>} {messages.map((m,i)=><div key={i} className={`message ${m.role}`}>{m.content}</div>)}{loading && <div className="message assistant">Thinking...</div>}</div><form className="chat-input" onSubmit={e=>{e.preventDefault(); send();}}><input placeholder="Ask about orders, purchases or payments..." value={input} onChange={e=>setInput(e.target.value)} /><button type="submit" disabled={loading || !active}>Send</button></form></section></div>;
 }
 
 export default function App() {
   const [user, setUser] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
   useEffect(() => {
+    if (!token()) {
+      setAuthLoading(false);
+      return;
+    }
+    let active = true;
     api("/api/me")
-      .then(setUser)
+      .then((profile) => {
+        if (active) setUser(profile);
+      })
       .catch((error) => {
+        if (!active) return;
         if (error.status === 401) localStorage.removeItem("commerce_token");
         setUser(null);
+      })
+      .finally(() => {
+        if (active) setAuthLoading(false);
       });
+    return () => { active = false; };
   }, []);
   return (
     <Routes>
       <Route path="/login" element={<Auth mode="login" setUser={setUser} />} />
       <Route path="/register" element={<Auth mode="register" setUser={setUser} />} />
-      <Route path="*" element={user ? <Layout user={user} setUser={setUser}><Routes><Route path="/" element={<Shop />} /><Route path="/products/:id" element={<ProductDetail />} /><Route path="/cart" element={<Cart />} /><Route path="/orders" element={<Orders />} /><Route path="/payments" element={<Payments />} /><Route path="/assistant" element={<Assistant />} /></Routes></Layout> : <Navigate to="/login" />} />
+      <Route path="*" element={authLoading ? <div className="page">Checking your session...</div> : user ? <Layout user={user} setUser={setUser}><Routes><Route path="/" element={<Shop />} /><Route path="/products/:id" element={<ProductDetail />} /><Route path="/cart" element={<Cart />} /><Route path="/orders" element={<Orders />} /><Route path="/orders/:id" element={<OrderDetail />} /><Route path="/payments" element={<Payments />} /><Route path="/assistant" element={<Assistant />} /></Routes></Layout> : <Navigate to="/login" />} />
     </Routes>
   );
 }

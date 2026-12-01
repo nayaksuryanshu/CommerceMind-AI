@@ -2,6 +2,7 @@ from sqlalchemy.orm import Session
 from app.database import engine
 from app.models import Order, OrderItem, Product
 from app.config import settings
+from app.services.policies import POLICY_DOCUMENTS
 from app.services.vector_store import VectorStore
 
 
@@ -44,12 +45,7 @@ def public_documents(db: Session):
                 "embedding_dimensions": settings.embedding_dimensions,
             },
         )
-    policies = [
-        ("return-policy", "Returns: unused items are accepted within 30 days of delivery in original packaging."),
-        ("shipping-policy", "Standard shipping takes 3 to 7 business days. Processing orders ship first."),
-        ("payment-policy", "Payments may be successful, pending or failed. Failed payments are not charged."),
-    ]
-    for index, (name, text) in enumerate(policies, start=100000):
+    for index, (name, text) in enumerate(POLICY_DOCUMENTS, start=100000):
         yield (
             index,
             text,
