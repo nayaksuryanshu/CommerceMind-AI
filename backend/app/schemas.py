@@ -29,6 +29,7 @@ class CategoryOut(BaseModel):
 class ProductOut(BaseModel):
     id: int
     name: str
+    brand: str | None = None
     description: str
     price: Decimal
     image_url: str

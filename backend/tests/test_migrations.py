@@ -30,6 +30,9 @@ def test_initial_migration_creates_schema_idempotently_and_preserves_existing_ro
 
     inspector = inspect(engine)
     assert set(Base.metadata.tables).issubset(set(inspector.get_table_names()))
+    assert "brand" in {
+        column["name"] for column in inspector.get_columns("products")
+    }
 
     for table in Base.metadata.sorted_tables:
         expected_primary_key = tuple(table.primary_key.columns.keys())

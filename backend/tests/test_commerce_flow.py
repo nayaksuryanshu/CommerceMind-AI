@@ -30,6 +30,7 @@ def commerce_client(monkeypatch):
             Product(
                 category_id=category.id,
                 name="Travel Backpack",
+                brand="Northstar",
                 description="Water resistant everyday backpack",
                 price=Decimal("12.50"),
                 image_url="https://example.test/backpack.jpg",
@@ -86,6 +87,8 @@ def test_cart_checkout_order_payment_and_assistant_are_user_scoped(commerce_clie
     assert product_response.status_code == 200
     product = product_response.json()[0]
     assert product["category"]["name"] == "Accessories"
+    assert product["brand"] == "Northstar"
+    assert client.get("/api/products?search=northstar").json()[0]["id"] == product["id"]
     assert client.get(f"/api/products/{product['id']}").status_code == 200
     category_products = client.get("/api/products?category=accessories")
     assert category_products.status_code == 200

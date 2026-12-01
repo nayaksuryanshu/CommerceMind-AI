@@ -9,7 +9,8 @@ A locally runnable, full-stack personalized e-commerce MVP with FastAPI, React, 
 - Persistent cart, simulated checkout and order/payment history
 - User-specific conversation sessions and persistent chat
 - Authorized PostgreSQL retrieval plus user-filtered Qdrant purchase indexing
-- Optional idempotent demo catalog seed (categories and products only)
+- Idempotent 100-product, 10-category catalog seed
+- Optional five demo customers with 12 months of simulated order and payment history
 
 ## Quick start
 
@@ -31,7 +32,7 @@ pip install -r requirements.txt
 Copy-Item ..\.env.example .env
 python -m scripts.init_db
 python -m scripts.seed
-# Set GEMINI_API_KEY in backend/.env before indexing
+# Set Gemini and Qdrant credentials in backend/.env before indexing
 python -m scripts.reindex
 python -m uvicorn app.main:app --reload --port 8001
 ```
@@ -50,7 +51,25 @@ npm run dev
 
 Open `http://localhost:5173`. The frontend connects to the API on port `8001`.
 
-The seed command adds missing demo categories and products only. It does not create demo users, orders, or payments, and never deletes existing records.
+The catalog seed creates 100 products across 10 categories, with INR prices, stock, brands and Unsplash image URLs. It is safe to rerun and never deletes or overwrites existing products, users, orders, or password hashes. Database seeding does not call Gemini or Qdrant, so a vector-service outage cannot block the storefront.
+
+To optionally create demo accounts and one year of simulated order/payment history, set a private password of at least 16 characters, then run:
+
+```powershell
+$env:DEMO_CUSTOMER_PASSWORD = "<choose-a-private-password-of-at-least-16-characters>"
+python -m scripts.seed --include-demo-data
+Remove-Item Env:DEMO_CUSTOMER_PASSWORD
+```
+
+Demo account emails (all use the supplied `DEMO_CUSTOMER_PASSWORD`):
+
+- `customer1@example.com`
+- `customer2@example.com`
+- `customer3@example.com`
+- `customer4@example.com`
+- `customer5@example.com`
+
+If one of these accounts already exists, its profile and password hash are preserved. Demo data is opt-in and uses simulated payments only.
 
 ## Example chatbot queries
 
@@ -95,7 +114,22 @@ Set these Render environment variables:
 - `CORS_ORIGINS`: exact comma-separated origins; for this deployment use `https://commercemind-ai-1.onrender.com,http://localhost:5173,http://127.0.0.1:5173` (no trailing slash).
 - Optional: `GEMINI_BASE_URL`, `EMBEDDING_MODEL`, `EMBEDDING_DIMENSIONS`, and `QDRANT_COLLECTION_PREFIX`.
 
-The backend runs `alembic upgrade head` before Uvicorn starts, using the same normalized `DATABASE_URL` as FastAPI. Migrations preserve existing records and are repeatable. The checkout-integrity revision refuses to proceed if historical duplicate payments exist for an order; investigate those rows rather than deleting them. `python -m scripts.init_db` runs the migration and verifies required tables. Keep Render's health check on lightweight `/health`; `/health/ready` checks PostgreSQL and tables. From the backend service shell, run `python -m scripts.seed` to add the optional demo catalog or `python -m scripts.reindex` to index products, policies, and historical purchases. Reindexing writes to model/dimension-versioned Qdrant collections and leaves previous collections untouched.
+The backend runs `alembic upgrade head` before Uvicorn starts, using the same normalized `DATABASE_URL` as FastAPI. Migrations preserve existing records and are repeatable. The checkout-integrity revision refuses to proceed if historical duplicate payments exist for an order; investigate those rows rather than deleting them. `python -m scripts.init_db` runs the migration and verifies required tables. Keep Render's health check on lightweight `/health`; `/health/ready` checks PostgreSQL and tables.
+
+To seed a deployed database when Render shell access is unavailable, run from the `backend` directory on a trusted machine and use the database's **external** connection URL (do not commit it or paste it into source files):
+
+```powershell
+$env:DATABASE_URL = "postgresql+psycopg://<user>:<password>@<external-host>:<port>/<database>"
+python -m alembic upgrade head
+python -m scripts.seed
+# Optional demo users and order history; password is never printed or stored in source.
+$env:DEMO_CUSTOMER_PASSWORD = "<choose-a-private-password-of-at-least-16-characters>"
+python -m scripts.seed --include-demo-data
+Remove-Item Env:DEMO_CUSTOMER_PASSWORD
+Remove-Item Env:DATABASE_URL
+```
+
+Only the first `python -m scripts.seed` call is required for catalog data. `--include-demo-data` is optional. For Qdrant setup and AI indexing, separately configure `DATABASE_URL`, `GEMINI_API_KEY`, `QDRANT_URL`, and (for Qdrant Cloud) `QDRANT_API_KEY`, then run `python -m scripts.reindex`. This initializes missing versioned collections and indexes products, policies, and historical purchases; private purchase records retain their owning `user_id`. Reindexing failure does not roll back or block the catalog seed.
 
 Checkout creates one order and one successful simulated payment in a single database transaction, locks inventory rows, and uses the `Idempotency-Key` request header to prevent duplicate orders on retries. The frontend creates and reuses a key until checkout succeeds. Simulated payments do not charge a card.
 

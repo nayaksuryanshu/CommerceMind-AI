@@ -8,15 +8,17 @@ from app.services.vector_store import VectorStore
 
 def purchase_documents(db: Session):
     rows = (
-        db.query(OrderItem, Order.user_id, Order.id)
+        db.query(OrderItem, Order.user_id, Order.id, Product.brand)
         .join(Order, Order.id == OrderItem.order_id)
+        .outerjoin(Product, Product.id == OrderItem.product_id)
         .order_by(OrderItem.id)
         .yield_per(100)
     )
-    for item, user_id, order_id in rows:
+    for item, user_id, order_id, brand in rows:
         yield (
             item.id,
-            f"{item.product_name}: {item.product_description}. Purchased for "
+            f"{item.product_name} by {brand or 'an unknown brand'}: "
+            f"{item.product_description}. Purchased for "
             f"{item.purchase_price} on {item.purchase_date}. Quantity {item.quantity}. "
             f"Variant {item.variant or 'standard'}.",
             {
@@ -37,9 +39,12 @@ def public_documents(db: Session):
     for product in products:
         yield (
             product.id,
-            f"{product.name}: {product.description}. Category ID {product.category_id}.",
+            f"{product.name} by {product.brand or 'an unknown brand'}: "
+            f"{product.description}. Category ID {product.category_id}.",
             {
                 "product_id": product.id,
+                "brand": product.brand,
+                "category_id": product.category_id,
                 "document_type": "product",
                 "embedding_model": settings.embedding_model,
                 "embedding_dimensions": settings.embedding_dimensions,

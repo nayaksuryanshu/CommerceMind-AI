@@ -73,6 +73,7 @@ def products(category: str | None = None, search: str | None = None, db: Session
             or_(
                 func.lower(Product.name).contains(search.lower()),
                 func.lower(Product.description).contains(search.lower()),
+                func.lower(func.coalesce(Product.brand, "")).contains(search.lower()),
             )
         )
     return query.all()
@@ -323,9 +324,20 @@ def checkout(
         .one()
     )
     purchase_documents = []
+    product_ids = {
+        item.product_id for item in order.items if item.product_id is not None
+    }
+    product_brands: dict[int, str | None] = {}
+    if product_ids:
+        product_brands = {
+            product.id: product.brand
+            for product in db.query(Product).filter(Product.id.in_(product_ids)).all()
+        }
     for item in order.items:
+        brand = product_brands.get(item.product_id)
         text = (
-            f"{item.product_name}: {item.product_description}. Purchased for "
+            f"{item.product_name} by {brand or 'an unknown brand'}: "
+            f"{item.product_description}. Purchased for "
             f"{item.purchase_price} on {item.purchase_date}. Quantity {item.quantity}. "
             f"Variant {item.variant or 'standard'}."
         )
@@ -337,6 +349,7 @@ def checkout(
                 "order_id": order.id,
                 "order_item_id": item.id,
                 "product_id": item.product_id,
+                "brand": brand,
                 "document_type": "purchase",
                 "purchase_date": str(item.purchase_date),
                 "embedding_model": settings.embedding_model,

@@ -130,7 +130,7 @@ function Shop() {
         {products.map(product => (
           <article className="product-card" key={product.id}>
             <Link to={`/products/${product.id}`}><img src={product.image_url} alt={product.name} /></Link>
-            <div className="product-info"><p className="category">{product.category?.name}</p><h3>{product.name}</h3><strong>{rupee(product.price)}</strong></div>
+            <div className="product-info"><p className="category">{product.category?.name}</p>{product.brand && <p>{product.brand}</p>}<h3>{product.name}</h3><strong>{rupee(product.price)}</strong></div>
             <button disabled={product.stock < 1 || product.is_discontinued} onClick={() => add(product.id)}>
               {product.stock < 1 ? "Out of stock" : "Add to cart"}
             </button>
@@ -170,7 +170,7 @@ function ProductDetail() {
   }
   if (loading) return <div className="page">Loading product...</div>;
   if (error || !product) return <div className="page" role="alert">{error || "Product not found."}</div>;
-  return <div className="page detail"><img src={product.image_url} alt={product.name} /><div><p className="eyebrow">{product.category?.name}</p><h1>{product.name}</h1><p>{product.description}</p><strong className="price">{rupee(product.price)}</strong><button className="primary" disabled={product.stock < 1 || product.is_discontinued} onClick={add}>{product.stock < 1 ? "Out of stock" : "Add to cart"}</button>{error && <p role="alert">{error}</p>}</div></div>;
+  return <div className="page detail"><img src={product.image_url} alt={product.name} /><div><p className="eyebrow">{product.category?.name}</p>{product.brand && <p>{product.brand}</p>}<h1>{product.name}</h1><p>{product.description}</p><strong className="price">{rupee(product.price)}</strong><button className="primary" disabled={product.stock < 1 || product.is_discontinued} onClick={add}>{product.stock < 1 ? "Out of stock" : "Add to cart"}</button>{error && <p role="alert">{error}</p>}</div></div>;
 }
 
 function Cart() {
