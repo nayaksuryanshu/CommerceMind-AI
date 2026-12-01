@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+import logging
 
 import pytest
 from sqlalchemy import create_engine
@@ -23,7 +24,10 @@ def _sqlite_engine():
     return engine
 
 
-def test_catalog_seed_is_idempotent_and_preserves_existing_commerce_data(monkeypatch):
+def test_catalog_seed_is_idempotent_and_preserves_existing_commerce_data(
+    monkeypatch,
+    caplog,
+):
     engine = _sqlite_engine()
     with Session(engine) as db:
         category = Category(name="Shoes")
@@ -51,10 +55,9 @@ def test_catalog_seed_is_idempotent_and_preserves_existing_commerce_data(monkeyp
         db.commit()
 
     monkeypatch.setattr(seed, "engine", engine)
-    seed.run()
-    with Session(engine) as db:
-        first_counts = (db.query(Category).count(), db.query(Product).count())
-    seed.run()
+    with caplog.at_level(logging.INFO, logger="scripts.seed"):
+        seed.run()
+        seed.run()
     with Session(engine) as db:
         second_counts = (db.query(Category).count(), db.query(Product).count())
         seeded_names = {
@@ -69,12 +72,16 @@ def test_catalog_seed_is_idempotent_and_preserves_existing_commerce_data(monkeyp
         assert db.query(Order).count() == 1
         assert db.query(Product).filter_by(name="Runner Pro").count() == 1
 
-    assert first_counts == second_counts
+    assert second_counts == (11, PRODUCT_COUNT + 1)
     assert PRODUCT_COUNT == 100
-    assert first_counts[1] == PRODUCT_COUNT + 1
     assert len(seeded_names) == PRODUCT_COUNT
     assert len(PRODUCTS_BY_CATEGORY) == 10
     assert set(CATEGORY_IMAGES) == set(PRODUCTS_BY_CATEGORY)
+    assert "inserted_products=100" in caplog.text
+    assert "existing_catalog_products=0" in caplog.text
+    assert "inserted_products=0" in caplog.text
+    assert "existing_catalog_products=100" in caplog.text
+    assert "total_products=101" in caplog.text
     engine.dispose()
 
 

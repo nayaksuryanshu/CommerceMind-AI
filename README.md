@@ -100,10 +100,10 @@ python -m pytest -q
 - Runtime version: `.python-version` pins Python 3.12.
 - Root directory: `backend`
 - Build command: `python -m pip install -r requirements.txt`
-- Start command: `python -m alembic upgrade head && if [ "${SEED_CATALOG_ON_START:-false}" = "true" ]; then python -m scripts.seed; fi && exec python -m uvicorn app.main:app --host 0.0.0.0 --port "$PORT" --workers 1`
+- Start command: `python -m alembic upgrade head && python -m scripts.seed && exec python -m uvicorn app.main:app --host 0.0.0.0 --port "$PORT" --workers 1`
 - Health check path: `/health`
 
-Set `SEED_CATALOG_ON_START=true` in the Render backend service environment to enable catalog seeding. The start command runs migrations first, then seeds missing catalog rows from the same `DATABASE_URL`, and only then starts Uvicorn. Leave this flag enabled to heal missing catalog rows on later restarts; the seed is idempotent and will not duplicate or delete existing data. The seed does not call Gemini, Groq, or Qdrant. If the flag is unset or not `true`, catalog seeding is skipped.
+The start command runs migrations first, then seeds missing catalog rows from the same `DATABASE_URL`, and only then starts Uvicorn. This step is unconditional so it cannot be accidentally skipped by a missing environment flag. The seed is idempotent, logs inserted/existing/total row counts, verifies all 100 catalog products and 10 catalog categories before committing, and never deletes existing data. It does not call Gemini, Groq, or Qdrant and is small enough to run on Render Free.
 
 Set these Render environment variables:
 

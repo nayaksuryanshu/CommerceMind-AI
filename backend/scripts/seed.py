@@ -1,5 +1,6 @@
 import argparse
 import calendar
+import logging
 import os
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -12,6 +13,7 @@ from app.models import Cart, Category, Order, OrderItem, Payment, Product, User
 from scripts.catalog_data import CATEGORY_IMAGES, PRODUCTS_BY_CATEGORY
 
 
+logger = logging.getLogger(__name__)
 CATEGORY_NAMES = tuple(PRODUCTS_BY_CATEGORY)
 DEMO_CUSTOMERS = (
     ("Aanya Mehta", "customer1@example.com"),
@@ -237,7 +239,21 @@ def run(include_demo_data: bool = False, demo_password: str | None = None):
             demo_password or os.environ.get("DEMO_CUSTOMER_PASSWORD")
         )
 
+    catalog_names = [product["name"] for product in _catalog_rows()]
+    existing_category_names = set(CATEGORY_NAMES)
     with Session(engine) as db:
+        existing_product_count = db.query(Product).count()
+        existing_catalog_product_count = (
+            db.query(Product.name)
+            .filter(Product.name.in_(catalog_names))
+            .count()
+        )
+        existing_category_count = db.query(Category).count()
+        existing_catalog_category_count = (
+            db.query(Category.name)
+            .filter(Category.name.in_(CATEGORY_NAMES))
+            .count()
+        )
         categories = {
             category.name: category
             for category in db.query(Category).all()
@@ -257,23 +273,65 @@ def run(include_demo_data: bool = False, demo_password: str | None = None):
                 demo_password,
                 products,
             )
-        db.commit()
 
-    print(
-        f"Seed complete: added {created_categories} categories and "
-        f"{created_products} products; existing records were preserved."
+        catalog_product_names = {
+            name
+            for (name,) in db.query(Product.name)
+            .filter(Product.name.in_(catalog_names))
+            .all()
+        }
+        missing_product_names = set(catalog_names) - catalog_product_names
+        catalog_category_names = {
+            name
+            for (name,) in db.query(Category.name)
+            .filter(Category.name.in_(CATEGORY_NAMES))
+            .all()
+        }
+        missing_category_names = existing_category_names - catalog_category_names
+        if missing_product_names or missing_category_names:
+            raise RuntimeError(
+                "Catalog seed did not persist all expected records: "
+                f"{len(missing_product_names)} products and "
+                f"{len(missing_category_names)} categories are missing."
+            )
+
+        db.commit()
+        total_product_count = db.query(Product).count()
+        total_category_count = db.query(Category).count()
+        catalog_product_count = db.query(Product.name).filter(
+            Product.name.in_(catalog_names)
+        ).count()
+
+    logger.info(
+        "Catalog seed committed (database_backend=%s): inserted_products=%d "
+        "existing_products=%d existing_catalog_products=%d total_products=%d "
+        "catalog_products=%d inserted_categories=%d existing_categories=%d "
+        "existing_catalog_categories=%d total_categories=%d",
+        engine.dialect.name,
+        created_products,
+        existing_product_count,
+        existing_catalog_product_count,
+        total_product_count,
+        catalog_product_count,
+        created_categories,
+        existing_category_count,
+        existing_catalog_category_count,
+        total_category_count,
     )
     if include_demo_data:
-        print(
-            f"Demo seed added {created_users} accounts and {created_orders} orders "
-            f"with simulated payments."
+        logger.info(
+            "Demo seed added %d accounts and %d orders with simulated payments.",
+            created_users,
+            created_orders,
         )
-        print("The demo password is never printed or logged.")
-    else:
-        print("Demo accounts and purchase history were not requested.")
+        logger.info("The demo password is never printed or logged.")
 
 
 def main():
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
     parser = argparse.ArgumentParser(description="Seed catalog and optional demo commerce data.")
     parser.add_argument(
         "--include-demo-data",
