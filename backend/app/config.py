@@ -11,7 +11,10 @@ class Settings(BaseSettings):
     qdrant_url: str = "http://localhost:6334"
     qdrant_api_key: str = ""
     qdrant_collection_prefix: str = "commerce_mind"
-    cors_origins: str = "http://localhost:5173"
+    cors_origins: str = (
+        "http://localhost:5173,http://127.0.0.1:5173,"
+        "https://commercemind-ai-1.onrender.com"
+    )
     groq_api_key: str = ""
     groq_model: str = "llama-3.1-8b-instant"
     gemini_api_key: str = ""

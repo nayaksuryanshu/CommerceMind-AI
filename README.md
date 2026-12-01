@@ -98,7 +98,7 @@ Set these Render environment variables:
 - `JWT_SECRET`: a newly generated, private value.
 - `QDRANT_URL` and `QDRANT_API_KEY`: Qdrant Cloud endpoint and key.
 - `GEMINI_API_KEY`: Google AI Studio Gemini API key for embeddings.
-- `CORS_ORIGINS`: comma-separated allowed frontend origins.
+- `CORS_ORIGINS`: exact comma-separated origins; for this deployment use `https://commercemind-ai-1.onrender.com,http://localhost:5173,http://127.0.0.1:5173` (no trailing slash).
 - Optional: `GEMINI_BASE_URL`, `EMBEDDING_MODEL`, `EMBEDDING_DIMENSIONS`, `QDRANT_COLLECTION_PREFIX`, `GROQ_API_KEY`, and `GROQ_MODEL`.
 
 Initialize a new database once with `python -m scripts.init_db`, then run `python -m scripts.reindex` from the backend service shell. Reindexing is repeatable and writes to model/dimension-specific collections; old collections remain available. Do not run the demo `scripts.seed` command against production data. The reindex process submits bounded batches to Gemini and Qdrant rather than loading a local model or retaining the full corpus in memory.
