@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Link, Navigate, Route, Routes, useNavigate, useParams } from "react-router-dom";
+import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 import { api, token } from "./api";
 
 const rupee = (value) => `₹${Number(value || 0).toFixed(2)}`;
@@ -22,7 +22,56 @@ function rotateCheckoutKey() {
 
 function Layout({ children, user, setUser }) {
   const navigate = useNavigate();
+  const location = useLocation();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const navigation = [
+    { label: "Home", to: "/" },
+    { label: "Shop", to: "/#catalog" },
+    { label: "Shopping Cart", to: "/cart" },
+    { label: "Orders", to: "/orders" },
+    { label: "Payments", to: "/payments" },
+    { label: "AI Assistant", to: "/assistant" },
+    { label: "Profile", to: "/profile" },
+  ];
+  function isActive(to) {
+    if (to === "/") return location.pathname === "/" && location.hash !== "#catalog";
+    if (to === "/#catalog") {
+      return (location.pathname === "/" && location.hash === "#catalog") || location.pathname.startsWith("/products/");
+    }
+    if (to === "/orders") return location.pathname === "/orders" || location.pathname.startsWith("/orders/");
+    return location.pathname === to;
+  }
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [location.pathname, location.search, location.hash]);
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    const previousOverflow = document.body.style.overflow;
+    function closeOnEscape(event) {
+      if (event.key === "Escape") setMenuOpen(false);
+    }
+    document.body.style.overflow = "hidden";
+    window.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [menuOpen]);
+  function renderNavigation(className) {
+    return navigation.map(({ label, to }) => (
+      <Link
+        key={label}
+        to={to}
+        className={`${className}${isActive(to) ? " active" : ""}`}
+        aria-current={isActive(to) ? "page" : undefined}
+        onClick={() => setMenuOpen(false)}
+      >
+        {label}
+      </Link>
+    ));
+  }
   function logout() {
+    setMenuOpen(false);
     localStorage.removeItem("commerce_token");
     setUser(null);
     navigate("/login");
@@ -31,18 +80,45 @@ function Layout({ children, user, setUser }) {
     <div>
       <header className="nav">
         <Link className="brand" to="/">CommerceMind <b>AI</b></Link>
-        <nav>
-          <Link to="/">Shop</Link>
-          <Link to="/orders">Orders</Link>
-          <Link to="/payments">Payments</Link>
-          <Link to="/assistant">Assistant</Link>
+        <nav className="desktop-nav" aria-label="Main navigation">
+          {renderNavigation("nav-link")}
         </nav>
         <div className="nav-actions">
-          <Link to="/cart" className="icon-link">Cart</Link>
-          {user ? <button onClick={logout}>Logout</button> : <Link to="/login">Login</Link>}
+          <button
+            type="button"
+            className="menu-toggle"
+            aria-label={menuOpen ? "Close navigation menu" : "Open navigation menu"}
+            aria-expanded={menuOpen}
+            aria-controls="mobile-navigation"
+            onClick={() => setMenuOpen((open) => !open)}
+          >
+            <span />
+            <span />
+            <span />
+          </button>
+          {user && <button className="desktop-logout" onClick={logout}>Logout</button>}
         </div>
+        {menuOpen && (
+          <>
+            <button
+              type="button"
+              className="nav-backdrop"
+              aria-label="Close navigation menu"
+              onClick={() => setMenuOpen(false)}
+            />
+            <nav className="mobile-nav" id="mobile-navigation" aria-label="Mobile navigation">
+              {renderNavigation("mobile-nav-link")}
+              {user && <button className="mobile-logout" onClick={logout}>Logout</button>}
+            </nav>
+          </>
+        )}
       </header>
       <main>{children}</main>
+      {location.pathname !== "/assistant" && location.pathname !== "/cart" && (
+        <Link className="assistant-fab" to="/assistant" aria-label="Open AI Assistant">
+          <span aria-hidden="true">✦</span> Ask AI
+        </Link>
+      )}
     </div>
   );
 }
@@ -75,6 +151,71 @@ function Auth({ mode, setUser }) {
         <input type="password" placeholder="Password" value={form.password} onChange={e => setForm({...form, password:e.target.value})} required />
         <button className="primary" type="submit">{mode === "login" ? "Sign in" : "Create account"}</button>
         <Link to={mode === "login" ? "/register" : "/login"}>{mode === "login" ? "Create a new account" : "Already have an account?"}</Link>
+      </form>
+    </div>
+  );
+}
+
+function Profile({ user, setUser }) {
+  const [form, setForm] = useState({
+    name: user.name || "",
+    phone: user.phone || "",
+    address: user.address || "",
+  });
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  useEffect(() => {
+    setForm({
+      name: user.name || "",
+      phone: user.phone || "",
+      address: user.address || "",
+    });
+  }, [user]);
+  async function submit(event) {
+    event.preventDefault();
+    setSaving(true);
+    setError("");
+    setNotice("");
+    try {
+      const updatedUser = await api("/api/me", {
+        method: "PATCH",
+        body: JSON.stringify(form),
+      });
+      setUser(updatedUser);
+      setNotice("Profile saved.");
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+  return (
+    <div className="page profile-page">
+      <form className="profile-card" onSubmit={submit}>
+        <p className="eyebrow">YOUR ACCOUNT</p>
+        <h1>Profile</h1>
+        <label>
+          Name
+          <input value={form.name} required onChange={(event) => setForm({ ...form, name: event.target.value })} />
+        </label>
+        <label>
+          Email
+          <input value={user.email} readOnly />
+        </label>
+        <label>
+          Phone
+          <input value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} />
+        </label>
+        <label>
+          Address
+          <textarea value={form.address} onChange={(event) => setForm({ ...form, address: event.target.value })} />
+        </label>
+        {error && <p role="alert">{error}</p>}
+        {notice && <p role="status">{notice}</p>}
+        <button className="primary" type="submit" disabled={saving}>
+          {saving ? "Saving..." : "Save profile"}
+        </button>
       </form>
     </div>
   );
@@ -126,7 +267,7 @@ function Shop() {
         <select value={category} onChange={e => setCategory(e.target.value)}><option value="">All categories</option>{categories.map(c => <option key={c.id}>{c.name}</option>)}</select>
       </div>
       {categoryError && <p role="alert">Could not load categories: {categoryError}</p>}
-      <div className="product-grid">
+      <div className="product-grid" id="catalog">
         {products.map(product => (
           <article className="product-card" key={product.id}>
             <Link to={`/products/${product.id}`}><img src={product.image_url} alt={product.name} /></Link>
@@ -273,9 +414,11 @@ function Assistant() {
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [showConversations, setShowConversations] = useState(false);
   const openRequest = useRef(0);
   async function open(id) {
     const requestId = ++openRequest.current;
+    setShowConversations(false);
     setActive(id);
     setMessages([]);
     setError("");
@@ -297,6 +440,7 @@ function Assistant() {
       setMessages([]);
       setError("");
       setLoading(false);
+      setShowConversations(false);
     } catch (requestError) {
       setError(requestError.message);
     }
@@ -335,7 +479,60 @@ function Assistant() {
     load();
     return () => { activeRequest = false; };
   }, []);
-  return <div className="assistant-layout"><aside className="chat-sidebar"><button className="primary" onClick={newChat}>+ New chat</button>{conversations.map(c => <button key={c.id} className={c.id === active ? "chat-link active" : "chat-link"} onClick={()=>open(c.id)}>{c.title}</button>)}</aside><section className="chat-panel"><div className="chat-messages">{error && <p role="alert">{error}</p>}{messages.length === 0 && <div className="chat-empty"><p className="eyebrow">PERSONAL SHOPPING ASSISTANT</p><h1>How can I help?</h1><div className="suggestions">{["What products did I purchase recently?","How much money have I spent this year?","Where is my latest order?","Which payments failed?"].map(q => <button key={q} onClick={()=>send(q)}>{q}</button>)}</div></div>} {messages.map((m,i)=><div key={i} className={`message ${m.role}`}>{m.content}</div>)}{loading && <div className="message assistant">Thinking...</div>}</div><form className="chat-input" onSubmit={e=>{e.preventDefault(); send();}}><input placeholder="Ask about orders, purchases or payments..." value={input} onChange={e=>setInput(e.target.value)} /><button type="submit" disabled={loading || !active}>Send</button></form></section></div>;
+  return (
+    <div className={`assistant-layout${showConversations ? " show-conversations" : ""}`}>
+      <aside className="chat-sidebar">
+        <div className="chat-sidebar-mobile-heading">
+          <strong>Conversations</strong>
+          <button type="button" onClick={() => setShowConversations(false)}>Back to chat</button>
+        </div>
+        <button className="primary" onClick={newChat}>+ New chat</button>
+        {conversations.map((conversation) => (
+          <button
+            key={conversation.id}
+            className={conversation.id === active ? "chat-link active" : "chat-link"}
+            onClick={() => open(conversation.id)}
+          >
+            {conversation.title}
+          </button>
+        ))}
+      </aside>
+      <section className="chat-panel">
+        <div className="assistant-mobile-toolbar">
+          <button type="button" onClick={() => setShowConversations(true)}>Chats</button>
+          <strong>AI Assistant</strong>
+          <button type="button" onClick={newChat}>+ New</button>
+        </div>
+        <div className="chat-messages">
+          {error && <p role="alert">{error}</p>}
+          {messages.length === 0 && (
+            <div className="chat-empty">
+              <p className="eyebrow">PERSONAL SHOPPING ASSISTANT</p>
+              <h1>How can I help?</h1>
+              <div className="suggestions">
+                {["What products did I purchase recently?", "How much money have I spent this year?", "Where is my latest order?", "Which payments failed?"].map((question) => (
+                  <button key={question} onClick={() => send(question)}>{question}</button>
+                ))}
+              </div>
+            </div>
+          )}
+          {messages.map((message, index) => (
+            <div key={index} className={`message ${message.role}`}>{message.content}</div>
+          ))}
+          {loading && <div className="message assistant">Thinking...</div>}
+        </div>
+        <form className="chat-input" onSubmit={(event) => { event.preventDefault(); send(); }}>
+          <input
+            placeholder="Ask about orders, purchases or payments..."
+            aria-label="Message"
+            value={input}
+            onChange={(event) => setInput(event.target.value)}
+          />
+          <button type="submit" disabled={loading || !active}>Send</button>
+        </form>
+      </section>
+    </div>
+  );
 }
 
 export default function App() {
@@ -365,7 +562,7 @@ export default function App() {
     <Routes>
       <Route path="/login" element={<Auth mode="login" setUser={setUser} />} />
       <Route path="/register" element={<Auth mode="register" setUser={setUser} />} />
-      <Route path="*" element={authLoading ? <div className="page">Checking your session...</div> : user ? <Layout user={user} setUser={setUser}><Routes><Route path="/" element={<Shop />} /><Route path="/products/:id" element={<ProductDetail />} /><Route path="/cart" element={<Cart />} /><Route path="/orders" element={<Orders />} /><Route path="/orders/:id" element={<OrderDetail />} /><Route path="/payments" element={<Payments />} /><Route path="/assistant" element={<Assistant />} /></Routes></Layout> : <Navigate to="/login" />} />
+      <Route path="*" element={authLoading ? <div className="page">Checking your session...</div> : user ? <Layout user={user} setUser={setUser}><Routes><Route path="/" element={<Shop />} /><Route path="/products/:id" element={<ProductDetail />} /><Route path="/cart" element={<Cart />} /><Route path="/orders" element={<Orders />} /><Route path="/orders/:id" element={<OrderDetail />} /><Route path="/payments" element={<Payments />} /><Route path="/assistant" element={<Assistant />} /><Route path="/profile" element={<Profile user={user} setUser={setUser} />} /></Routes></Layout> : <Navigate to="/login" />} />
     </Routes>
   );
 }
