@@ -60,7 +60,9 @@ def update_profile(data: ProfileUpdate, db: Session = Depends(get_db), user: Use
 
 @router.get("/categories")
 def categories(db: Session = Depends(get_db)):
-    return [{"id": c.id, "name": c.name} for c in db.query(Category).all()]
+    result = [{"id": c.id, "name": c.name} for c in db.query(Category).all()]
+    logger.info("Category API returned %d rows.", len(result))
+    return result
 
 
 @router.get("/products", response_model=list[ProductOut])
@@ -68,15 +70,23 @@ def products(category: str | None = None, search: str | None = None, db: Session
     query = db.query(Product).options(joinedload(Product.category))
     if category:
         query = query.join(Category).filter(func.lower(Category.name) == category.lower())
-    if search:
+    if search and search.strip():
+        search_term = search.strip().lower()
         query = query.filter(
             or_(
-                func.lower(Product.name).contains(search.lower()),
-                func.lower(Product.description).contains(search.lower()),
-                func.lower(func.coalesce(Product.brand, "")).contains(search.lower()),
+                func.lower(Product.name).contains(search_term),
+                func.lower(Product.description).contains(search_term),
+                func.lower(func.coalesce(Product.brand, "")).contains(search_term),
             )
         )
-    return query.all()
+    result = query.all()
+    logger.info(
+        "Product API returned %d rows (category_filter=%s, search_filter=%s).",
+        len(result),
+        bool(category),
+        bool(search and search.strip()),
+    )
+    return result
 
 
 @router.get("/products/{product_id}", response_model=ProductOut)

@@ -97,7 +97,7 @@ function Shop() {
     let active = true;
     const params = new URLSearchParams();
     if (category) params.set("category", category);
-    if (search) params.set("search", search);
+    if (search.trim()) params.set("search", search.trim());
     setLoading(true);
     setError("");
     api(`/api/products?${params}`)
@@ -139,7 +139,7 @@ function Shop() {
       </div>
       {error && <p role="alert">{error}</p>}
       {loading && <p>Loading products...</p>}
-      {!loading && !error && products.length === 0 && <p>No products match your search.</p>}
+      {!loading && !error && products.length === 0 && <p>{search.trim() || category ? "No products match your filters." : "The catalog is currently empty. Please try again later."}</p>}
     </div>
   );
 }

@@ -1,3 +1,5 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 import logging
 from urllib.parse import urlsplit
 
@@ -93,8 +95,21 @@ async def unhandled_error_handler(request: Request, exc: Exception):
     )
 
 
-def create_app(cors_origins: str | None = None) -> CORSMiddleware:
-    inner_app = FastAPI(title="CommerceMind AI")
+def create_app(
+    cors_origins: str | None = None,
+    seed_catalog_on_startup: bool = False,
+) -> CORSMiddleware:
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        if seed_catalog_on_startup:
+            logger.info("Starting required catalog initialization before serving requests.")
+            from scripts.seed import run as seed_catalog
+
+            seed_catalog()
+            logger.info("Catalog initialization completed.")
+        yield
+
+    inner_app = FastAPI(title="CommerceMind AI", lifespan=lifespan)
     inner_app.add_exception_handler(OperationalError, database_error_handler)
     inner_app.add_exception_handler(Exception, unhandled_error_handler)
     inner_app.include_router(router)
@@ -112,4 +127,4 @@ def create_app(cors_origins: str | None = None) -> CORSMiddleware:
     )
 
 
-app = create_app()
+app = create_app(seed_catalog_on_startup=True)

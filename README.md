@@ -52,6 +52,7 @@ npm run dev
 Open `http://localhost:5173`. The frontend connects to the API on port `8001`.
 
 The catalog seed creates 100 products across 10 categories, with INR prices, stock, brands and Unsplash image URLs. It is safe to rerun and never deletes or overwrites existing products, users, orders, or password hashes. Database seeding does not call Gemini or Qdrant, so a vector-service outage cannot block the storefront.
+The production FastAPI app also runs this idempotent catalog seed during its startup lifespan, before it accepts requests. Local runs can seed explicitly with `python -m scripts.seed` if desired.
 
 To optionally create demo accounts and one year of simulated order/payment history, set a private password of at least 16 characters, then run:
 
@@ -100,10 +101,10 @@ python -m pytest -q
 - Runtime version: `.python-version` pins Python 3.12.
 - Root directory: `backend`
 - Build command: `python -m pip install -r requirements.txt`
-- Start command: `python -m alembic upgrade head && python -m scripts.seed && exec python -m uvicorn app.main:app --host 0.0.0.0 --port "$PORT" --workers 1`
+- Start command: `python -m alembic upgrade head && exec python -m uvicorn app.main:app --host 0.0.0.0 --port "$PORT" --workers 1`
 - Health check path: `/health`
 
-The start command runs migrations first, then seeds missing catalog rows from the same `DATABASE_URL`, and only then starts Uvicorn. This step is unconditional so it cannot be accidentally skipped by a missing environment flag. The seed is idempotent, logs inserted/existing/total row counts, verifies all 100 catalog products and 10 catalog categories before committing, and never deletes existing data. It does not call Gemini, Groq, or Qdrant and is small enough to run on Render Free.
+The start command runs migrations first; FastAPI then seeds missing catalog rows from the same `DATABASE_URL` during startup before serving requests. This no longer depends on a manually configured seed flag or a separate seed command in the Render dashboard. The seed is idempotent, logs inserted/existing/total row counts, verifies all 100 catalog products and 10 catalog categories before committing, and never deletes existing data. It does not call Gemini, Groq, or Qdrant and is small enough to run on Render Free.
 
 Set these Render environment variables:
 

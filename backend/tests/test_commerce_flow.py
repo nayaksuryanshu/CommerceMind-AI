@@ -15,7 +15,7 @@ from scripts import seed
 
 
 @pytest.fixture
-def commerce_client(monkeypatch):
+def commerce_client(monkeypatch, request):
     engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
@@ -56,7 +56,11 @@ def commerce_client(monkeypatch):
         with Session(engine) as db:
             yield db
 
-    app = create_app("http://localhost:5173")
+    monkeypatch.setattr(seed, "engine", engine)
+    app = create_app(
+        "http://localhost:5173",
+        seed_catalog_on_startup=getattr(request, "param", False),
+    )
     app.app.dependency_overrides[get_db] = override_get_db
     app.app.state.test_engine = engine
     monkeypatch.setattr(settings, "gemini_api_key", "")
@@ -91,6 +95,9 @@ def test_cart_checkout_order_payment_and_assistant_are_user_scoped(commerce_clie
     assert product["brand"] == "Northstar"
     assert client.get("/api/products?search=northstar").json()[0]["id"] == product["id"]
     assert client.get(f"/api/products/{product['id']}").status_code == 200
+    whitespace_search = client.get("/api/products?search=%20%20%20")
+    assert whitespace_search.status_code == 200
+    assert len(whitespace_search.json()) == 2
     category_products = client.get("/api/products?category=accessories")
     assert category_products.status_code == 200
     assert len(category_products.json()) == 2
@@ -226,14 +233,11 @@ def test_cart_checkout_order_payment_and_assistant_are_user_scoped(commerce_clie
     ).status_code == 404
 
 
+@pytest.mark.parametrize("commerce_client", [True], indirect=True)
 def test_seeded_catalog_product_supports_cart_checkout_and_simulated_payment(
     commerce_client,
-    monkeypatch,
 ):
     client = commerce_client
-    test_engine = client.app.app.state.test_engine
-    monkeypatch.setattr(seed, "engine", test_engine)
-    seed.run()
 
     catalog = client.get("/api/products")
     assert catalog.status_code == 200
