@@ -31,11 +31,12 @@ pip install -r requirements.txt
 Copy-Item ..\.env.example .env
 python -m scripts.init_db
 python -m scripts.seed
+# Set GEMINI_API_KEY in backend/.env before indexing
 python -m scripts.reindex
 uvicorn app.main:app --reload --port 8001
 ```
 
-Set `GROQ_API_KEY` in `backend/.env` to enable Groq. The MVP has a deterministic grounded fallback if no API key is configured.
+`GEMINI_API_KEY` is required for vector embedding and semantic retrieval. Reindexing uses Gemini's `gemini-embedding-001` model with 768-dimensional vectors and creates versioned collections without deleting existing collections. If Gemini or Qdrant is temporarily unavailable, the API still starts and purchase search falls back to authorized PostgreSQL text search.
 
 ### 3. Frontend
 
@@ -83,9 +84,26 @@ pytest -q
 - Health: `http://localhost:8001/health`
 - Qdrant: `http://localhost:6334/dashboard`
 
-## Render Python runtime
+## Render deployment
 
-The repository pins Render to Python 3.12 in `.python-version`. This avoids building the pinned `pydantic-core` from source under Render's Python 3.14 default. If the Render service has a `PYTHON_VERSION` environment variable set, remove it or set a supported Python 3.12 patch version because that setting takes precedence over the file.
+- Runtime version: `.python-version` pins Python 3.12.
+- Root directory: `backend`
+- Build command: `pip install -r requirements.txt`
+- Start command: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
+- Health check path: `/health`
+
+Set these Render environment variables:
+
+- `DATABASE_URL`: Render PostgreSQL connection string using the `postgresql+psycopg://` scheme.
+- `JWT_SECRET`: a newly generated, private value.
+- `QDRANT_URL` and `QDRANT_API_KEY`: Qdrant Cloud endpoint and key.
+- `GEMINI_API_KEY`: Google AI Studio Gemini API key for embeddings.
+- `CORS_ORIGINS`: comma-separated allowed frontend origins.
+- Optional: `GEMINI_BASE_URL`, `EMBEDDING_MODEL`, `EMBEDDING_DIMENSIONS`, `QDRANT_COLLECTION_PREFIX`, `GROQ_API_KEY`, and `GROQ_MODEL`.
+
+Initialize a new database once with `python -m scripts.init_db`, then run `python -m scripts.reindex` from the backend service shell. Reindexing is repeatable and writes to model/dimension-specific collections; old collections remain available. Do not run the demo `scripts.seed` command against production data. The reindex process submits bounded batches to Gemini and Qdrant rather than loading a local model or retaining the full corpus in memory.
+
+If the Render service has a `PYTHON_VERSION` environment variable set, remove it or set it to a Python 3.12 patch version because it takes precedence over `.python-version`.
 
 ## Security model
 
@@ -97,4 +115,4 @@ Private retrieval is filtered with the authenticated JWT subject; user IDs are n
 - Payments are simulated.
 - Streaming chat has loading/error states but responses are not websocket/SSE streamed.
 - Alembic is included, but `create_all` is used for first-run simplicity.
-- Reindexing is an explicit script rather than a worker-based queue.
+- Reindexing is an explicit, batched script rather than a worker-based queue.

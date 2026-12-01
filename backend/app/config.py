@@ -9,9 +9,15 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 1440
     qdrant_url: str = "http://localhost:6334"
+    qdrant_api_key: str = ""
+    qdrant_collection_prefix: str = "commerce_mind"
+    cors_origins: str = "http://localhost:5173"
     groq_api_key: str = ""
     groq_model: str = "llama-3.1-8b-instant"
-    embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
+    gemini_api_key: str = ""
+    gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta"
+    embedding_model: str = "gemini-embedding-001"
+    embedding_dimensions: int = 768
 
 
 settings = Settings()

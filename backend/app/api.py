@@ -1,8 +1,10 @@
 import random
-from fastapi import APIRouter, Depends, HTTPException, Query
+import logging
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from app.auth import get_current_user, hash_password, verify_password, create_token
+from app.config import settings
 from app.database import get_db
 from app.models import User, Category, Product, Cart, CartItem, Order, OrderItem, Payment, Conversation, Message
 from app.schemas import *
@@ -10,6 +12,7 @@ from app.services.chat import *
 from app.services.vector_store import VectorStore
 
 router = APIRouter(prefix="/api")
+logger = logging.getLogger(__name__)
 
 
 @router.post("/auth/register", response_model=TokenResponse)
@@ -108,7 +111,12 @@ def delete_cart_item(item_id: int, db: Session = Depends(get_db), user: User = D
 
 
 @router.post("/checkout")
-def checkout(data: CheckoutRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def checkout(
+    data: CheckoutRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
     cart = db.query(Cart).filter(Cart.user_id == user.id).first()
     if not cart or not cart.items:
         raise HTTPException(400, "Cart is empty")
@@ -127,10 +135,31 @@ def checkout(data: CheckoutRequest, db: Session = Depends(get_db), user: User = 
         db.delete(item)
     db.commit()
     db.refresh(order)
-    try:
-        index_order(db, order)
-    except Exception:
-        pass
+    purchase_documents = []
+    for item in order.items:
+        text = (
+            f"{item.product_name}: {item.product_description}. Purchased for "
+            f"{item.purchase_price} on {item.purchase_date}. Quantity {item.quantity}. "
+            f"Variant {item.variant or 'standard'}."
+        )
+        purchase_documents.append((
+            item.id,
+            text,
+            {
+                "user_id": order.user_id,
+                "order_id": order.id,
+                "order_item_id": item.id,
+                "product_id": item.product_id,
+                "document_type": "purchase",
+                "purchase_date": str(item.purchase_date),
+                "embedding_model": settings.embedding_model,
+                "embedding_dimensions": settings.embedding_dimensions,
+            },
+        ))
+    if settings.gemini_api_key:
+        background_tasks.add_task(index_purchase_documents, purchase_documents)
+    else:
+        logger.warning("GEMINI_API_KEY is unset; purchase indexing is deferred to the reindex script.")
     return order
 
 
@@ -200,15 +229,11 @@ def chat(conversation_id: int, payload: dict, db: Session = Depends(get_db), use
     return {"answer": answer}
 
 
-def index_order(db: Session, order: Order):
+def index_purchase_documents(documents: list[tuple[int, str, dict]]):
+    if not documents:
+        return
     store = VectorStore()
-    store.ensure_collections()
-    for item in order.items:
-        text = f"{item.product_name}: {item.product_description}. Purchased for {item.purchase_price} on {item.purchase_date}. Quantity {item.quantity}. Variant {item.variant or 'standard'}."
-        store.upsert_purchase(item.id, text, {
-            "user_id": order.user_id, "order_id": order.id, "product_id": item.product_id,
-            "document_type": "purchase", "purchase_date": str(item.purchase_date),
-        })
+    store.upsert_purchase_documents(documents)
 
 
 def generate_grounded_answer(db: Session, user_id: int, conversation_id: int, message: str) -> str:
@@ -239,8 +264,7 @@ def generate_grounded_answer(db: Session, user_id: int, conversation_id: int, me
         o = order[0]
         return f"You paid ₹{o.total_amount:.2f} for order #{o.id}."
     if "previous" in lower or "purchased" in lower or "bought" in lower or "shoes" in lower:
-        product_query = "shoes" if "shoes" in lower else " "
-        items = search_historical(db, user_id, product_query)
+        items = search_historical_semantic(db, user_id, message)
         if not items:
             return "I could not find matching purchases in your order history."
         return "Your purchases include: " + "; ".join(f"{i.product_name} (₹{i.purchase_price:.2f}, quantity {i.quantity})" for i in items[:8]) + "."
