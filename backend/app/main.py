@@ -1,9 +1,17 @@
+import logging
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy.exc import OperationalError
+from starlette.responses import JSONResponse
+
 from app.api import router
 from app.config import settings
+from app.database import engine, missing_tables
+
+
+logger = logging.getLogger(__name__)
 
 
 def parse_cors_origins(value: str) -> list[str]:
@@ -38,10 +46,63 @@ def health():
     return {"status": "ok"}
 
 
-def create_app(cors_origins: str | None = None) -> FastAPI:
-    app = FastAPI(title="CommerceMind AI")
-    app.add_middleware(
-        CORSMiddleware,
+def ready():
+    try:
+        missing = missing_tables(engine)
+    except OperationalError:
+        logger.exception("Database readiness check failed.")
+        return JSONResponse(
+            status_code=503,
+            content={"status": "not_ready", "database": "unavailable"},
+        )
+
+    if missing:
+        logger.error("Database schema is missing required tables: %s", ", ".join(missing))
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "not_ready",
+                "database": "connected",
+                "missing_tables": missing,
+            },
+        )
+    return {"status": "ready", "database": "connected"}
+
+
+async def database_error_handler(request: Request, exc: OperationalError):
+    logger.exception(
+        "Database operation failed while handling %s %s",
+        request.method,
+        request.url.path,
+    )
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "Database temporarily unavailable"},
+    )
+
+
+async def unhandled_error_handler(request: Request, exc: Exception):
+    logger.exception(
+        "Unhandled request error while handling %s %s",
+        request.method,
+        request.url.path,
+    )
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error"},
+    )
+
+
+def create_app(cors_origins: str | None = None) -> CORSMiddleware:
+    inner_app = FastAPI(title="CommerceMind AI")
+    inner_app.add_exception_handler(OperationalError, database_error_handler)
+    inner_app.add_exception_handler(Exception, unhandled_error_handler)
+    inner_app.include_router(router)
+    inner_app.get("/health")(health)
+    inner_app.get("/health/ready")(ready)
+
+    return CORSMiddleware(
+        app=inner_app,
         allow_origins=parse_cors_origins(
             settings.cors_origins if cors_origins is None else cors_origins
         ),
@@ -49,9 +110,6 @@ def create_app(cors_origins: str | None = None) -> FastAPI:
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Accept", "Authorization", "Content-Type"],
     )
-    app.include_router(router)
-    app.get("/health")(health)
-    return app
 
 
 app = create_app()

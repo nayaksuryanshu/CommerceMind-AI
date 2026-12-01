@@ -9,6 +9,13 @@ export async function api(path, options = {}) {
   if (token()) headers.Authorization = `Bearer ${token()}`;
   const response = await fetch(`${API}${path}`, { ...options, headers });
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.detail || "Request failed");
+  if (!response.ok) {
+    const detail = Array.isArray(body.detail)
+      ? body.detail.map((item) => item.msg).filter(Boolean).join(", ")
+      : body.detail;
+    const error = new Error(detail || "Request failed");
+    error.status = response.status;
+    throw error;
+  }
   return body;
 }

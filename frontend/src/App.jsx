@@ -45,6 +45,7 @@ function Auth({ mode, setUser }) {
       setUser(await api("/api/me"));
       navigate("/");
     } catch (error) {
+      if (error.status === 401) localStorage.removeItem("commerce_token");
       alert(error.message);
     }
   }
@@ -165,7 +166,14 @@ function Assistant() {
 
 export default function App() {
   const [user, setUser] = useState(null);
-  useEffect(() => { api("/api/me").then(setUser).catch(() => setUser(null)); }, []);
+  useEffect(() => {
+    api("/api/me")
+      .then(setUser)
+      .catch((error) => {
+        if (error.status === 401) localStorage.removeItem("commerce_token");
+        setUser(null);
+      });
+  }, []);
   return (
     <Routes>
       <Route path="/login" element={<Auth mode="login" setUser={setUser} />} />

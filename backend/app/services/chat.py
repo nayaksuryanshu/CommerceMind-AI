@@ -2,10 +2,8 @@ from datetime import datetime
 from decimal import Decimal
 import logging
 
-from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
-from groq import Groq
 from app.config import settings
 from app.models import Conversation, Message, Order, OrderItem, Payment, Product
 
@@ -45,6 +43,7 @@ def search_historical_semantic(db: Session, user_id: int, query: str, limit: int
 
     from app.services.vector_store import VectorStore
     from app.services.embeddings import EmbeddingError
+    from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 
     try:
         matches = VectorStore().search_purchases(user_id, query, limit=limit)

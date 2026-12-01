@@ -1,6 +1,7 @@
 import random
 import logging
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from app.auth import get_current_user, hash_password, verify_password, create_token
@@ -9,21 +10,26 @@ from app.database import get_db
 from app.models import User, Category, Product, Cart, CartItem, Order, OrderItem, Payment, Conversation, Message
 from app.schemas import *
 from app.services.chat import *
-from app.services.vector_store import VectorStore
 
 router = APIRouter(prefix="/api")
 logger = logging.getLogger(__name__)
 
 
-@router.post("/auth/register", response_model=TokenResponse)
+@router.post("/auth/register", response_model=TokenResponse, status_code=201)
 def register(data: RegisterRequest, db: Session = Depends(get_db)):
     if db.query(User).filter(User.email == str(data.email)).first():
-        raise HTTPException(400, "Email already registered")
+        raise HTTPException(409, "Email already registered")
     user = User(name=data.name, email=str(data.email), password_hash=hash_password(data.password))
-    db.add(user)
-    db.flush()
-    db.add(Cart(user_id=user.id))
-    db.commit()
+    try:
+        db.add(user)
+        db.flush()
+        db.add(Cart(user_id=user.id))
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        if _is_unique_violation(exc):
+            raise HTTPException(409, "Email already registered") from exc
+        raise
     return TokenResponse(access_token=create_token(user.id))
 
 
@@ -232,8 +238,19 @@ def chat(conversation_id: int, payload: dict, db: Session = Depends(get_db), use
 def index_purchase_documents(documents: list[tuple[int, str, dict]]):
     if not documents:
         return
+    from app.services.vector_store import VectorStore
+
     store = VectorStore()
     store.upsert_purchase_documents(documents)
+
+
+def _is_unique_violation(error: IntegrityError) -> bool:
+    original = error.orig
+    sqlstate = getattr(original, "sqlstate", None) or getattr(original, "pgcode", None)
+    if sqlstate:
+        return sqlstate == "23505"
+    message = str(original).lower()
+    return "unique constraint failed: users.email" in message
 
 
 def generate_grounded_answer(db: Session, user_id: int, conversation_id: int, message: str) -> str:
